@@ -24,7 +24,7 @@
         "rev": 1,
         "title": "У нас новый сервис",
         "text": "Попробуйте наше новое приложение для заметок.",
-        "imageUrl": "https://api.naslukh.ru/static/new-service-96.png",
+        "imageUrl": "https://models.1yoga.link/banner-new-service-96.png",
         "link": { "url": "https://t.me/example_bot", "label": "Открыть" },
         "dismissible": true,
         "returnAfterHours": 168,

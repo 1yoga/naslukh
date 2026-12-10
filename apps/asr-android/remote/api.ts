@@ -3,11 +3,16 @@ import { Platform } from "react-native"
 
 /**
  * Адрес API. Зашивается в установленные приложения навсегда, поэтому
- * домен ДОЛЖЕН принадлежать вам до первой публикации в магазинах.
- * Пока по адресу никто не отвечает — приложение молча работает на дефолтах.
+ * домен ДОЛЖЕН принадлежать вам. Сейчас это R2-бакет naslukh-models
+ * (тот же, откуда качается модель): конфиг — статичный JSON-файл в корне.
+ * Позже на этот же домен можно поставить Cloudflare Worker с настоящими ручками.
+ * Нет файла — приложение молча работает на дефолтах.
  * Пустая строка полностью отключает сетевые запросы.
  */
-export const API_BASE_URL = "https://api.naslukh.ru"
+export const API_BASE_URL = "https://models.1yoga.link"
+
+/** Путь к конфигу. Для R2 — имя файла в корне бакета. */
+export const CONFIG_PATH = "/naslukh-config.json"
 
 const TIMEOUT_MS = 5000
 
@@ -43,7 +48,7 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
 /** Флаги и конфиг: кнопка PRO, текст оффера, баннеры, уведомления. Без идентификаторов пользователя. */
 export async function fetchConfig(): Promise<unknown> {
   const q = `platform=${encodeURIComponent(Platform.OS)}&appVersion=${encodeURIComponent(APP_VERSION)}`
-  const res = await request(`/v1/config?${q}`)
+  const res = await request(`${CONFIG_PATH}?${q}`)
   return (await res.json()) as unknown
 }
 
