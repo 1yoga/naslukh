@@ -53,3 +53,8 @@ naslukh-stability-*.csv
 *.njsproj
 *.sln
 *.sw?
+
+# Ключи подписи Android
+*.jks
+*.keystore
+!debug.keystore

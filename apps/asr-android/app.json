@@ -3,6 +3,7 @@
     "name": "Наслух",
     "slug": "naslukh-asr-android",
     "version": "1.0.0",
+    "scheme": "naslukh",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "android": {

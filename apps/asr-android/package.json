@@ -7,7 +7,9 @@
     "start": "expo start",
     "android": "expo run:android",
     "prebuild": "expo prebuild --platform android",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "release:aab": "powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1",
+    "release:apk": "powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1 -Apk"
   },
   "dependencies": {
     "@naslukh/speech-rn": "file:../../packages/speech-rn",
