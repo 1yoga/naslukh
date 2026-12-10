@@ -1,0 +1,25 @@
+{
+  "schemaVersion": 1,
+  "refreshIntervalMinutes": 30,
+  "pro": {
+    "buttonVisible": false,
+    "buttonText": "Перейти в PRO",
+    "offer": {
+      "title": "Наслух PRO",
+      "subtitle": "Для тех, кто много записывает",
+      "benefits": [
+        "Экспорт расшифровок в DOCX и субтитры SRT",
+        "Пакетная обработка нескольких файлов",
+        "Разметка по говорящим",
+        "Новые функции — раньше всех"
+      ],
+      "ctaText": "Хочу PRO",
+      "afterCtaText": "Спасибо! PRO ещё готовится — сообщим, когда он появится."
+    }
+  },
+  "banners": {
+    "defaultReturnAfterHours": 72,
+    "items": []
+  },
+  "notifications": []
+}
