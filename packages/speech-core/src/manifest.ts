@@ -2,6 +2,12 @@ import type { ModelManifest, SpeechModel } from "./types.ts"
 
 const SHA256_HEX = /^[a-f0-9]{64}$/
 
+/** Модели GigaAM в формате sherpa-onnx NeMo transducer. */
+const GIGAAM_TRANSDUCER_IDS = new Set([
+  "gigaam-v3-e2e-rnnt-int8",
+  "gigaam-v4-e2e-rnnt-int8",
+])
+
 export class ManifestError extends Error {
   constructor(message: string) {
     super(message)
@@ -26,7 +32,7 @@ function validateModel(model: SpeechModel): void {
   if (model.runtime !== "native" && model.runtime !== "wasm") {
     throw new ManifestError(`У модели ${model.id} неизвестный рантайм`)
   }
-  if (model.id === "gigaam-v3-e2e-rnnt-int8") {
+  if (GIGAAM_TRANSDUCER_IDS.has(model.id)) {
     if (model.init?.featureDim !== 64 || model.init.modelType !== "nemo_transducer") {
       throw new ManifestError(
         "GigaAM инициализируется с featureDim=64 и modelType=nemo_transducer",

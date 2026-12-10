@@ -7,7 +7,7 @@ export const GIGAAM_DIR = join(
   REPO_ROOT,
   ".cache",
   "models",
-  "sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16",
+  "sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-12-10",
 )
 export const ORT_WASM_DIR = join(
   REPO_ROOT,

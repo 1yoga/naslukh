@@ -9,13 +9,15 @@ export const MODEL_DIR = join(CACHE_DIR, "models")
 export const FIXTURE_DIR = join(CACHE_DIR, "fixtures")
 
 export const GIGAAM_DIR_NAME =
-  "sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16"
+  "sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-12-10"
 export const GIGAAM_DIR = join(MODEL_DIR, GIGAAM_DIR_NAME)
-export const GIGAAM_TAR = join(MODEL_DIR, "gigaam-v3.tar.bz2")
-export const GIGAAM_TAR_URL =
-  "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16.tar.bz2"
+/** Свой хост (D16): тот же архив, что качает Android (`ModelStore.kt`). */
+export const MODELS_ZIP = join(MODEL_DIR, "naslukh-models-0.2.0.zip")
+export const MODELS_ZIP_URL = "https://models.1yoga.link/naslukh-models-0.2.0.zip"
+export const MODELS_ZIP_SHA256 =
+  "a9670042055468e2b10135959343405253020e794c6c3b1f02f32ca73fc84970"
 
-export const GIGAAM_MODEL_ID = "gigaam-v3-e2e-rnnt-int8"
+export const GIGAAM_MODEL_ID = "gigaam-v4-e2e-rnnt-int8"
 export { GIGAAM_FEATURE_DIM } from "../../speech-core/src/index.ts"
 
 export function ensureCacheDirs(): void {

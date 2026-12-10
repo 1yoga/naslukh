@@ -30,5 +30,5 @@ export {
   GIGAAM_DIR,
   GIGAAM_FEATURE_DIM,
   GIGAAM_MODEL_ID,
-  GIGAAM_TAR_URL,
+  MODELS_ZIP_URL,
 } from "./paths.ts"

@@ -47,8 +47,8 @@ describe("импорт WAV", () => {
         db,
         audioDir,
         jobId: "imp-1",
-        modelId: "gigaam-v3-e2e-rnnt-int8",
-        modelVersion: "gigaam-v3-e2e-rnnt-int8",
+        modelId: "gigaam-v4-e2e-rnnt-int8",
+        modelVersion: "gigaam-v4-e2e-rnnt-int8",
       })
       assert.equal(first.reused, false)
       assert.equal(first.job.audioContainer, "nsop")
@@ -61,8 +61,8 @@ describe("импорт WAV", () => {
         db,
         audioDir,
         jobId: "imp-2",
-        modelId: "gigaam-v3-e2e-rnnt-int8",
-        modelVersion: "gigaam-v3-e2e-rnnt-int8",
+        modelId: "gigaam-v4-e2e-rnnt-int8",
+        modelVersion: "gigaam-v4-e2e-rnnt-int8",
       })
       assert.equal(second.reused, true)
       assert.equal(second.job.id, "imp-1")

@@ -1,6 +1,6 @@
 # @naslukh/speech-rn
 
-Android-оболочка контракта `SpeechEngine`: **Silero VAD + GigaAM v3** через sherpa-onnx (JNI).
+Android-оболочка контракта `SpeechEngine`: **Silero VAD + GigaAM v4** (русский и английский) через sherpa-onnx (JNI).
 
 - `ensureModel` — локальные файлы в `filesDir/naslukh-models/`; если нет — скачивает zip со своего хоста (D16) и проверяет SHA-256
 - `transcribeFile` — WAV / m4a / AAC → PCM 16 кГц mono; Silero (коммит раз в 60 с) → куски ≤30 с → GigaAM → сегменты в SQLite (`naslukh-speech.db`); повтор того же файла — из кэша / продолжение с курсора
@@ -17,7 +17,7 @@ Android-оболочка контракта `SpeechEngine`: **Silero VAD + GigaA
 
 ```
 files/naslukh-models/silero_vad.onnx
-files/naslukh-models/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16/
+files/naslukh-models/sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-12-10/
   encoder.int8.onnx  decoder.onnx  joiner.onnx  tokens.txt
 ```
 
@@ -26,7 +26,7 @@ files/naslukh-models/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-1
 Проверено с Expo SDK 58. Нужна собственная Android-сборка приложения: Expo Go не содержит модуль `NaslukhSpeech`.
 
 ```bash
-npm install @naslukh/speech-rn@0.3.0
+npm install @naslukh/speech-rn@0.4.0
 npx expo install expo-build-properties
 ```
 
@@ -184,7 +184,7 @@ const off = engine.addListenSegmentListener(({ sessionId, index, text, startMs, 
 - рез **по паузе** не трогаем: пауза от 400 мс чаще всего и есть граница предложения;
 - рез **в сплошной речи** (`maxSegmentSec`) границей предложения быть не может: убираем замыкающую точку или многоточие и понижаем регистр первой буквы следующего куска (кроме «Я», аббревиатур и слов с несколькими заглавными). Имя собственное на таком стыке теряет заглавную букву; такой рез редок (речь дольше 8 с без паузы).
 
-Это эвристика, написанная до проверки на реальных расшифровках GigaAM v3: поведение модели на границе куска нужно проверить на тестовом наборе реплик (сравнить `text` с цельной расшифровкой через `transcribeFile` по `saveAudio` WAV) и при необходимости поправить правила в `src/join.ts`.
+Это эвристика, написанная до проверки на реальных расшифровках GigaAM: поведение модели на границе куска нужно проверить на тестовом наборе реплик (сравнить `text` с цельной расшифровкой через `transcribeFile` по `saveAudio` WAV) и при необходимости поправить правила в `src/join.ts`.
 
 ## Ограничения v1
 

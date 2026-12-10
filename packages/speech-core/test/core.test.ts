@@ -38,7 +38,7 @@ const gigaam: ModelManifest = {
   version: 1,
   models: [
     {
-      id: "gigaam-v3-e2e-rnnt-int8",
+      id: "gigaam-v4-e2e-rnnt-int8",
       kind: "stt",
       role: "batch",
       language: "ru",
@@ -111,7 +111,7 @@ describe("манифест и отпечаток", () => {
 
 describe("возможности среды", () => {
   it("на телефоне обещает десять часов и запись", () => {
-    const caps = nativeAppCapabilities(["gigaam-v3-e2e-rnnt-int8"])
+    const caps = nativeAppCapabilities(["gigaam-v4-e2e-rnnt-int8"])
     assert.equal(caps.maxRecommendedDurationSec, 10 * 60 * 60)
     assert.equal(caps.recording, true)
     assert.equal(caps.partialResults, false)
@@ -120,15 +120,15 @@ describe("возможности среды", () => {
   })
 
   it("в телефонном браузере потолок пять минут после пробы", () => {
-    const ok = phoneWebCapabilities({ models: ["gigaam-v3-e2e-rnnt-int8"], probeOk: true })
-    const denied = phoneWebCapabilities({ models: ["gigaam-v3-e2e-rnnt-int8"], probeOk: false })
+    const ok = phoneWebCapabilities({ models: ["gigaam-v4-e2e-rnnt-int8"], probeOk: true })
+    const denied = phoneWebCapabilities({ models: ["gigaam-v4-e2e-rnnt-int8"], probeOk: false })
     assert.equal(ok.maxRecommendedDurationSec, 5 * 60)
     assert.equal(denied.fileTranscription, false)
   })
 
   it("без WASM на компьютере транскрибация выключена", () => {
     const caps = desktopWebCapabilities({
-      models: ["gigaam-v3-e2e-rnnt-int8"],
+      models: ["gigaam-v4-e2e-rnnt-int8"],
       wasmOk: false,
       threads: 1,
       storageOk: true,

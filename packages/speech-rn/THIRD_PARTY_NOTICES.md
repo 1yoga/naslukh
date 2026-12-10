@@ -8,17 +8,17 @@ Android builds resolve `com.github.k2-fsa.sherpa-onnx:sherpa-onnx:v1.13.5` from 
 
 License: https://github.com/k2-fsa/sherpa-onnx/blob/v1.13.5/LICENSE
 
-## GigaAM v3 model
+## GigaAM v4 model
 
-The separately downloaded GigaAM v3 RNN-T model is based on work by the GigaChat Team, licensed under MIT. The current model archive includes the upstream `LICENSE` alongside the ONNX files.
+The separately downloaded GigaAM v4 RNN-T model (e2e head) is based on work by the GigaChat Team (ai-sage), licensed under MIT. The model archive includes the upstream `LICENSE` alongside the ONNX files.
 
-Model license: https://github.com/salute-developers/GigaAM/blob/main/LICENSE
+Model and license: https://huggingface.co/ai-sage/GigaAM-v4
 
-Converted model: https://huggingface.co/csukuangfj/sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16
+Converted to the sherpa-onnx NeMo transducer layout by this project with `scripts/export-gigaam-v4-sherpa.py`.
 
 ## Silero VAD model
 
-The separately downloaded `silero_vad.onnx` is from the Silero Team, licensed under MIT. Its copyright and permission notice follow. The versioned `naslukh-models-0.1.0.zip` archive includes this notice as `naslukh-models/SILERO_VAD_LICENSE.txt`; preserve it when redistributing the model.
+The separately downloaded `silero_vad.onnx` is from the Silero Team, licensed under MIT. Its copyright and permission notice follow. The versioned `naslukh-models-0.2.0.zip` archive includes this notice as `naslukh-models/SILERO_VAD_LICENSE.txt`; preserve it when redistributing the model.
 
 Source: https://github.com/snakers4/silero-vad/blob/master/LICENSE
 

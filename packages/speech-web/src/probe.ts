@@ -32,7 +32,7 @@ export interface WasmProbeResult {
 export async function probeGigaamWasm(
   modelDir = GIGAAM_DIR,
 ): Promise<WasmProbeResult> {
-  const modelId = "gigaam-v3-e2e-rnnt-int8"
+  const modelId = "gigaam-v4-e2e-rnnt-int8"
   const base: Omit<WasmProbeResult, "ok" | "loadMs" | "encoderRunMs" | "encoderOutputDims" | "error" | "at" | "inputs"> & {
     inputs: WasmProbeResult["inputs"]
   } = {

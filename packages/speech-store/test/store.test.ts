@@ -27,7 +27,7 @@ const DEVICE = {
   osVersion: process.versions.node,
 }
 
-const MODEL = "gigaam-v3-e2e-rnnt-int8"
+const MODEL = "gigaam-v4-e2e-rnnt-int8"
 
 describe("speech-store", () => {
   it("пишет интервалы и курсор одной транзакцией", () => {

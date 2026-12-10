@@ -241,4 +241,4 @@ export interface SpeechEngine {
   monitorSpeech(options?: MonitorSpeechOptions): Promise<SpeechMonitor>
 }
 
-export const GIGAAM_MODEL_ID = "gigaam-v3-e2e-rnnt-int8"
+export const GIGAAM_MODEL_ID = "gigaam-v4-e2e-rnnt-int8"

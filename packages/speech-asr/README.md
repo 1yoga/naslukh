@@ -1,6 +1,6 @@
 # @naslukh/speech-asr
 
-Node-харнесс длинного файла: импорт WAV → Opus NSOP → Silero VAD → куски ≤30 с → GigaAM v3 e2e RNN-T → сегменты в `@naslukh/speech-store`. Склейка перехлёста — по центрам токенов (D1).
+Node-харнесс длинного файла: импорт WAV → Opus NSOP → Silero VAD → куски ≤30 с → GigaAM v4 e2e RNN-T → сегменты в `@naslukh/speech-store`. Склейка перехлёста — по центрам токенов (D1).
 
 `createNodeEngine` реализует контракт `SpeechEngine` из `@naslukh/speech-core` для файлов (без микрофона). Приложение вызывает `transcribeFile` и слушает `state` / `segment` / `progress`.
 

@@ -17,14 +17,19 @@ import java.util.zip.ZipInputStream
  */
 object ModelStore {
   private const val TAG = "NaslukhModels"
-  const val GIGAAM_MODEL_ID = "gigaam-v3-e2e-rnnt-int8"
+  const val GIGAAM_MODEL_ID = "gigaam-v4-e2e-rnnt-int8"
   private const val GIGAAM_DIR_NAME =
-    "sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16"
+    "sherpa-onnx-nemo-transducer-punct-giga-am-v4-ru-en-2026-12-10"
 
-  /** Cloudflare R2 / custom domain — залей dist/naslukh-models-0.1.0.zip */
-  const val MODELS_ZIP_URL = "https://models.1yoga.link/naslukh-models-0.1.0.zip"
+  /** Каталоги прежних моделей: удаляем после установки новой, чтобы не держать лишние ~230 МБ. */
+  private val LEGACY_GIGAAM_DIRS = listOf(
+    "sherpa-onnx-nemo-transducer-punct-giga-am-v3-russian-2025-12-16",
+  )
+
+  /** Cloudflare R2 / custom domain — залей dist/naslukh-models-0.2.0.zip */
+  const val MODELS_ZIP_URL = "https://models.1yoga.link/naslukh-models-0.2.0.zip"
   const val MODELS_ZIP_SHA256 =
-    "52e97046661f73b28434c546274854cc1496c97276ba6be6b020749f21c2ab4f"
+    "a9670042055468e2b10135959343405253020e794c6c3b1f02f32ca73fc84970"
 
   private const val ENCODER_MIN_BYTES = 100_000_000L
   private const val SILERO_MIN_BYTES = 100_000L
@@ -73,6 +78,7 @@ object ModelStore {
 
     if (hasLocalFiles(p)) {
       Log.i(TAG, "локальные модели ok")
+      removeLegacyModels(p)
       return p.root.absolutePath
     }
 
@@ -88,7 +94,18 @@ object ModelStore {
       )
     }
     Log.i(TAG, "модели установлены из сети")
+    removeLegacyModels(p)
     return p.root.absolutePath
+  }
+
+  private fun removeLegacyModels(p: Paths) {
+    for (name in LEGACY_GIGAAM_DIRS) {
+      val dir = File(p.root, name)
+      if (dir.exists()) {
+        val ok = dir.deleteRecursively()
+        Log.i(TAG, "удаляю старую модель $name: ${if (ok) "ok" else "не удалось"}")
+      }
+    }
   }
 
   private fun downloadAndInstall(context: Context, p: Paths) {

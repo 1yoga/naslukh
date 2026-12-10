@@ -1,17 +1,29 @@
 import { createHash } from "node:crypto"
-import { createReadStream, existsSync, statSync, writeFileSync } from "node:fs"
+import {
+  createReadStream,
+  existsSync,
+  mkdtempSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { execFileSync } from "node:child_process"
 import { join } from "node:path"
 import {
   GIGAAM_DIR,
-  GIGAAM_TAR,
-  GIGAAM_TAR_URL,
+  GIGAAM_DIR_NAME,
+  MODEL_DIR,
+  MODELS_ZIP,
+  MODELS_ZIP_SHA256,
+  MODELS_ZIP_URL,
   ensureCacheDirs,
   gigaamFiles,
 } from "./paths.ts"
 
+/** SHA-256 энкодера GigaAM v4 e2e RNN-T int8 (scripts/export-gigaam-v4-sherpa.py). */
 const ENCODER_SHA256 =
-  "369f35a71bf288d3b8e0391fabd8dba5f2314088d440bca474056b7b4b6e66bf"
+  "2bc60e58ae299f4cff0939ccc5ab5c6d5cb0b17f233f0f8df3e8d7b75b561862"
 
 async function download(url: string, path: string): Promise<void> {
   const response = await fetch(url)
@@ -29,25 +41,45 @@ function sha256File(path: string): Promise<string> {
   })
 }
 
+/** Распаковка zip: bsdtar (Windows, macOS) понимает zip, на Linux — unzip. */
+function extractZip(zip: string, dest: string): void {
+  try {
+    execFileSync("tar", ["-xf", zip, "-C", dest], { stdio: "inherit" })
+  } catch {
+    execFileSync("unzip", ["-q", "-o", zip, "-d", dest], { stdio: "inherit" })
+  }
+}
+
+async function assertEncoder(path: string, when: string): Promise<void> {
+  const digest = await sha256File(path)
+  if (digest !== ENCODER_SHA256) {
+    throw new Error(`SHA-256 энкодера GigaAM не совпал${when}: ${digest}`)
+  }
+}
+
 export async function ensureGigaamModel(): Promise<string> {
   ensureCacheDirs()
   const files = gigaamFiles()
   if (existsSync(files.encoder) && existsSync(files.decoder) && existsSync(files.joiner) && existsSync(files.tokens)) {
-    const digest = await sha256File(files.encoder)
-    if (digest !== ENCODER_SHA256) {
-      throw new Error(`SHA-256 энкодера GigaAM не совпал: ${digest}`)
-    }
+    await assertEncoder(files.encoder, "")
     return GIGAAM_DIR
   }
-  if (!existsSync(GIGAAM_TAR) || statSync(GIGAAM_TAR).size === 0) {
-    await download(GIGAAM_TAR_URL, GIGAAM_TAR)
+  if (!existsSync(MODELS_ZIP) || statSync(MODELS_ZIP).size === 0) {
+    await download(MODELS_ZIP_URL, MODELS_ZIP)
   }
-  execFileSync("tar", ["-xjf", GIGAAM_TAR, "-C", join(GIGAAM_DIR, "..")], {
-    stdio: "inherit",
-  })
-  const digest = await sha256File(files.encoder)
-  if (digest !== ENCODER_SHA256) {
-    throw new Error(`SHA-256 энкодера GigaAM не совпал после распаковки: ${digest}`)
+  const zipDigest = await sha256File(MODELS_ZIP)
+  if (zipDigest !== MODELS_ZIP_SHA256) {
+    rmSync(MODELS_ZIP, { force: true })
+    throw new Error(`SHA-256 архива моделей не совпал (D14): ${zipDigest}`)
   }
+  const tmp = mkdtempSync(join(MODEL_DIR, "unpack-"))
+  try {
+    extractZip(MODELS_ZIP, tmp)
+    rmSync(GIGAAM_DIR, { recursive: true, force: true })
+    renameSync(join(tmp, "naslukh-models", GIGAAM_DIR_NAME), GIGAAM_DIR)
+  } finally {
+    rmSync(tmp, { recursive: true, force: true })
+  }
+  await assertEncoder(files.encoder, " после распаковки")
   return GIGAAM_DIR
 }
