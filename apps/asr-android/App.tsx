@@ -502,6 +502,8 @@ export default function App() {
       presentResult(result, s)
       forgetSource(result.audioUri)
       void addToHistory(result.text, "mic", result.durationMs, result.audioUri)
+      // После первой удачной фразы — один раз спрашиваем разрешение на уведомления (ТЗ, п. 5).
+      void ensureNotificationPermission(true)
       setStatus(`Готово · фраза ${(result.durationMs / 1000).toFixed(1)} с`)
     } catch (e) {
       setStatus(e instanceof Error ? e.message : String(e))

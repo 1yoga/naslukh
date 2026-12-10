@@ -8,6 +8,8 @@
     "userInterfaceStyle": "light",
     "android": {
       "package": "ru.naslukh.app",
+      "versionCode": 2,
+      "googleServicesFile": "./android/app/google-services.json",
       "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "permissions": [
         "RECORD_AUDIO",
