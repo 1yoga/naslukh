@@ -28,4 +28,4 @@ npx expo prebuild --platform android
 npm run android
 ```
 
-Пакет: `ru.naslukh.asrdemo`. Модели (~230 МБ) — в `files/naslukh-models/` (скачивание или adb push).
+Пакет: `ru.naslukh.app`. Модели (~230 МБ) — в `files/naslukh-models/` (скачивание или adb push).

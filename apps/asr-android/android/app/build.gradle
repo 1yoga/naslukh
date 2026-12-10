@@ -29,8 +29,10 @@ react {
     // codegenDir = file("../../node_modules/@react-native/codegen")
 
     /* Variants */
-    // Пустой список: JS-бандл вшивается и в debug (стенд без Metro на телефоне).
-    debuggableVariants = []
+    //   The list of variants to that are debuggable. For those we're going to
+    //   skip the bundling of the JS bundle and the assets. By default is just 'debug'.
+    //   If you add flavors like lite, prod, etc. you'll have to list your debuggableVariants.
+    // debuggableVariants = ["liteDebug", "prodDebug"]
 
     /* Bundling */
     //   A list containing the node command and its flags. Default is just 'node'.
@@ -87,18 +89,13 @@ android {
 
     namespace 'ru.naslukh.asrdemo'
     defaultConfig {
-        applicationId 'ru.naslukh.asrdemo'
+        applicationId 'ru.naslukh.app'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode 1
-        versionName "0.1.0"
+        versionName "1.0.0"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
-
-        // Максимально тонкий APK: только arm64 (современные Xiaomi / OnePlus)
-        ndk {
-            abiFilters 'arm64-v8a'
-        }
     }
     signingConfigs {
         debug {
@@ -107,15 +104,25 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        // Ключ загрузки для Google Play. Значения — в ~/.gradle/gradle.properties
+        // (не в репозитории): NASLUKH_UPLOAD_STORE_FILE, NASLUKH_UPLOAD_STORE_PASSWORD,
+        // NASLUKH_UPLOAD_KEY_ALIAS, NASLUKH_UPLOAD_KEY_PASSWORD.
+        if (project.hasProperty('NASLUKH_UPLOAD_STORE_FILE')) {
+            release {
+                storeFile file(NASLUKH_UPLOAD_STORE_FILE)
+                storePassword NASLUKH_UPLOAD_STORE_PASSWORD
+                keyAlias NASLUKH_UPLOAD_KEY_ALIAS
+                keyPassword NASLUKH_UPLOAD_KEY_PASSWORD
+            }
+        }
     }
     buildTypes {
         debug {
             signingConfig signingConfigs.debug
         }
         release {
-            // Caution! In production, you need to generate your own keystore file.
-            // see https://reactnative.dev/docs/signed-apk-android.
-            signingConfig signingConfigs.debug
+            // Без ключа загрузки собирается тестовый релиз на debug-ключе — в Play его не загрузить.
+            signingConfig project.hasProperty('NASLUKH_UPLOAD_STORE_FILE') ? signingConfigs.release : signingConfigs.debug
             def enableShrinkResources = findProperty('android.enableShrinkResourcesInReleaseBuilds') ?: 'false'
             shrinkResources enableShrinkResources.toBoolean()
             minifyEnabled enableMinifyInReleaseBuilds

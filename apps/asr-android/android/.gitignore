@@ -18,3 +18,8 @@ app/src/main/java/inline/
 
 # Bundle artifacts
 *.jsbundle
+
+# Ключи подписи
+*.jks
+*.keystore
+!debug.keystore

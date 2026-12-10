@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import {
   Animated,
+  AppState,
+  BackHandler,
+  Linking,
   Pressable,
   ScrollView,
   Share,
@@ -9,6 +12,7 @@ import {
   Text,
   TextInput,
   View,
+  type ScrollViewInstance,
 } from "react-native"
 import { StatusBar } from "expo-status-bar"
 import { useKeepAwake } from "expo-keep-awake"
@@ -25,6 +29,7 @@ import {
   useAudioRecorderState,
 } from "expo-audio"
 import * as DocumentPicker from "expo-document-picker"
+import { useShareIntent } from "expo-share-intent"
 import {
   addNaslukhProgressListener,
   createSpeechEngine,
@@ -37,6 +42,44 @@ import {
   saveSettings,
   type StandSettings,
 } from "./settings"
+import {
+  deleteAllHistoryAudio,
+  deleteHistoryAudio,
+  formatWhen,
+  loadHistory,
+  newEntry,
+  newEntryId,
+  persistHistoryAudio,
+  saveHistory,
+  trimHistory,
+  type HistoryEntry,
+} from "./history"
+import { sendEvent } from "./remote/api"
+import { updateClientState, useClientState } from "./remote/clientState"
+import type { RemoteConfig } from "./remote/contract"
+import {
+  applyRemoteNotifications,
+  configureNotifications,
+  ensureNotificationPermission,
+  notifyLocal,
+  syncPushToken,
+} from "./remote/push"
+import { useRemoteConfig, visibleBanners } from "./remote/useRemoteConfig"
+import {
+  BannerList,
+  FEEDBACK_TELEGRAM,
+  Header,
+  HeaderTitle,
+  IconButton,
+  OfflineHintCard,
+  PlayButton,
+  ProButton,
+  ProModal,
+  snippet,
+  PRIVACY_POLICY_URL,
+  TelegramCard,
+  useKeyboardHeight,
+} from "./ui/components"
 
 const engine = createSpeechEngine({ allowStub: false })
 
@@ -79,7 +122,7 @@ export default function App() {
   const recorderState = useAudioRecorderState(recorder, 80)
   const [uri, setUri] = useState<string | null>(null)
   const [rawInputUri, setRawInputUri] = useState<string | null>(null)
-  const [status, setStatus] = useState("Готово к работе")
+  const [status, setStatus] = useState("Готов к работе")
   const [text, setText] = useState("")
   const [rawText, setRawText] = useState("")
   const [busy, setBusy] = useState(false)
@@ -87,7 +130,11 @@ export default function App() {
   const [listenTiming, setListenTiming] = useState<ListenTiming | null>(null)
   const [buttonToMicMs, setButtonToMicMs] = useState<number | null>(null)
   const listenButtonAtRef = useRef<number | null>(null)
-  const [screen, setScreen] = useState<"main" | "settings">("main")
+  const [screen, setScreen] = useState<"main" | "settings" | "history">("main")
+  const [history, setHistory] = useState<HistoryEntry[]>([])
+  const [historyQuery, setHistoryQuery] = useState("")
+  const [showMore, setShowMore] = useState(false)
+  const [showTiming, setShowTiming] = useState(false)
   const [settings, setSettings] = useState<StandSettings>(DEFAULT_SETTINGS)
   const [hotwordDraft, setHotwordDraft] = useState("")
   const [progress, setProgress] = useState<ProgressState>({
@@ -98,15 +145,204 @@ export default function App() {
   })
   const settingsRef = useRef(settings)
   settingsRef.current = settings
+  const busyRef = useRef(false)
+  busyRef.current = busy
+  const transcribeUriRef = useRef<((u: string) => Promise<void>) | null>(null)
 
   const player = useAudioPlayer(uri)
   const playerStatus = useAudioPlayerStatus(player)
   const rawInputPlayer = useAudioPlayer(rawInputUri)
   const rawInputStatus = useAudioPlayerStatus(rawInputPlayer)
 
+  // Плеер для карточек истории: один на экран, играет одна запись за раз.
+  const historyPlayer = useAudioPlayer(null)
+  const historyPlayerStatus = useAudioPlayerStatus(historyPlayer)
+  const [playingHistoryId, setPlayingHistoryId] = useState<string | null>(null)
+  const settingsReturnRef = useRef<"main" | "history">("main")
+  const [proOpen, setProOpen] = useState(false)
+  const settingsScrollRef = useRef<ScrollViewInstance>(null)
+  const hotRowYRef = useRef(0)
+  const [hotwordFocused, setHotwordFocused] = useState(false)
+  const keyboardHeight = useKeyboardHeight()
+
+  const client = useClientState()
+  const onRemoteConfig = useCallback((c: RemoteConfig) => {
+    void applyRemoteNotifications(c.notifications)
+    void syncPushToken()
+  }, [])
+  const remote = useRemoteConfig(onRemoteConfig)
+  const banners = visibleBanners(remote, client)
+
   useEffect(() => {
     void loadSettings().then(setSettings)
+    void loadHistory().then(setHistory)
+    const unsubscribe = configureNotifications()
+    void syncPushToken()
+    return unsubscribe
   }, [])
+
+  // исходный uri аудио → id записи истории (чтобы «Распознать» обновлял запись, а не плодил дубли)
+  const historyBySourceRef = useRef(new Map<string, string>())
+  /** По этому uri появилось новое аудио — старая запись истории к нему больше не относится. */
+  const forgetSource = (u: string | null | undefined) => {
+    if (u) historyBySourceRef.current.delete(u)
+  }
+
+  const addToHistory = useCallback(
+    async (body: string, source: HistoryEntry["source"], durationMs?: number, audioSrc?: string | null) => {
+      const t = body.trim()
+      const existingId = audioSrc ? historyBySourceRef.current.get(audioSrc) : undefined
+      if (existingId) {
+        if (!t) return
+        setHistory((prev) => {
+          if (!prev.some((e) => e.id === existingId)) return prev
+          const next = prev.map((e) => (e.id === existingId ? { ...e, text: t } : e))
+          void saveHistory(next)
+          return next
+        })
+        return
+      }
+      if (!t && !audioSrc) return
+      const id = newEntryId()
+      const audioUri = audioSrc ? await persistHistoryAudio(audioSrc, id) : undefined
+      if (!t && !audioUri) return
+      if (audioSrc) historyBySourceRef.current.set(audioSrc, id)
+      setHistory((prev) => {
+        const next = trimHistory([newEntry(t, source, durationMs, audioUri, id), ...prev])
+        void saveHistory(next)
+        return next
+      })
+    },
+    [],
+  )
+
+  function removeFromHistory(id: string) {
+    if (playingHistoryId === id) {
+      historyPlayer.pause()
+      setPlayingHistoryId(null)
+    }
+    setHistory((prev) => {
+      const gone = prev.find((e) => e.id === id)
+      if (gone) void deleteHistoryAudio(gone)
+      const next = prev.filter((e) => e.id !== id)
+      void saveHistory(next)
+      return next
+    })
+  }
+
+  function clearHistory() {
+    historyPlayer.pause()
+    setPlayingHistoryId(null)
+    historyBySourceRef.current.clear()
+    setHistory([])
+    void saveHistory([])
+    void deleteAllHistoryAudio()
+  }
+
+  async function toggleHistoryAudio(entry: HistoryEntry) {
+    if (!entry.audioUri) return
+    if (playingHistoryId === entry.id && historyPlayerStatus.playing) {
+      historyPlayer.pause()
+      setPlayingHistoryId(null)
+      return
+    }
+    if (playerStatus.playing) player.pause()
+    if (rawInputStatus.playing) rawInputPlayer.pause()
+    try {
+      await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true })
+      historyPlayer.replace({ uri: entry.audioUri })
+      historyPlayer.play()
+      setPlayingHistoryId(entry.id)
+    } catch (e) {
+      setPlayingHistoryId(null)
+      setStatus(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  useEffect(() => {
+    if (historyPlayerStatus.didJustFinish) setPlayingHistoryId(null)
+  }, [historyPlayerStatus.didJustFinish])
+
+  // Уход с экрана истории останавливает воспроизведение.
+  useEffect(() => {
+    if (screen !== "history" && playingHistoryId) {
+      historyPlayer.pause()
+      setPlayingHistoryId(null)
+    }
+  }, [screen, playingHistoryId, historyPlayer])
+
+  // Системная кнопка «Назад» ведёт на предыдущий экран, а не закрывает приложение.
+  useEffect(() => {
+    if (screen === "main") return
+    const sub = BackHandler.addEventListener("hardwareBackPress", () => {
+      setScreen(screen === "settings" ? settingsReturnRef.current : "main")
+      return true
+    })
+    return () => sub.remove()
+  }, [screen])
+
+  // Поле брендов: при открытии клавиатуры прокручиваем к нему.
+  useEffect(() => {
+    if (screen !== "settings" || !hotwordFocused || keyboardHeight === 0) return
+    settingsScrollRef.current?.scrollTo({ y: Math.max(0, hotRowYRef.current - 120), animated: true })
+  }, [screen, hotwordFocused, keyboardHeight])
+
+  function openSettings(from: "main" | "history") {
+    settingsReturnRef.current = from
+    setScreen("settings")
+  }
+
+  function dismissOfflineHint() {
+    void updateClientState((c) => ({ ...c, offlineHintDismissed: true }))
+  }
+
+  function dismissBanner(id: string, rev: number) {
+    void updateClientState((c) => ({
+      ...c,
+      hiddenBanners: { ...c.hiddenBanners, [id]: { at: Date.now(), rev } },
+    }))
+  }
+
+  /** «Хочу PRO». true — показать «спасибо» в модалке. */
+  function onProCta(): boolean {
+    const offer = remote.pro.offer
+    void updateClientState((c) => ({ ...c, proCtaTaps: c.proCtaTaps + 1 }))
+    if (client) sendEvent(client.installId, "pro_cta_tap", { hasUrl: Boolean(offer.ctaUrl) })
+    if (offer.ctaUrl) {
+      void Linking.openURL(offer.ctaUrl).catch(() => undefined)
+      setProOpen(false)
+      return false
+    }
+    return true
+  }
+
+  async function shareText(body: string) {
+    try {
+      await Share.share({ message: body })
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent()
+  const sharedHandledRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    if (!hasShareIntent) return
+    const file = shareIntent.files?.[0]
+    if (!file?.path) {
+      resetShareIntent()
+      return
+    }
+    if (sharedHandledRef.current === file.path) return
+    sharedHandledRef.current = file.path
+    resetShareIntent()
+    setScreen("main")
+    forgetSource(file.path)
+    setUri(file.path)
+    setStatus(`Получен файл: ${file.fileName ?? "аудио"}`)
+    if (!busyRef.current) void transcribeUriRef.current?.(file.path)
+  }, [hasShareIntent, shareIntent, resetShareIntent])
 
   useEffect(() => {
     return addNaslukhProgressListener((e) => {
@@ -170,6 +406,8 @@ export default function App() {
         progress: 0,
         message: "Подготовка…",
       })
+      // Длинный файл можно свернуть — один раз спрашиваем разрешение, чтобы сообщить о готовности.
+      void ensureNotificationPermission(true)
       try {
         setStatus("Проверка модели…")
         await engine.ensureModel(GIGAAM_MODEL_ID)
@@ -190,6 +428,10 @@ export default function App() {
         })
         const result = await job.result()
         presentResult(result, s)
+        void addToHistory(result.text, "file", undefined, audioUri)
+        if (AppState.currentState !== "active") {
+          void notifyLocal("Расшифровка готова", snippet(result.text, 80) || "Текст не распознан")
+        }
         const tag = result.fromCache
           ? "из кэша"
           : result.resumed
@@ -207,8 +449,10 @@ export default function App() {
         setProgress((p) => ({ ...p, visible: false, progress: 1 }))
       }
     },
-    [player, playerStatus.playing, presentResult],
+    [player, playerStatus.playing, presentResult, addToHistory],
   )
+
+  transcribeUriRef.current = transcribeUri
 
   async function startListenOnce() {
     if (busy || recorderState.isRecording) return
@@ -256,6 +500,8 @@ export default function App() {
       const rawInputFile = new File(Paths.cache, "naslukh-pre-vad.wav")
       setRawInputUri(rawInputFile.exists ? rawInputFile.uri : null)
       presentResult(result, s)
+      forgetSource(result.audioUri)
+      void addToHistory(result.text, "mic", result.durationMs, result.audioUri)
       setStatus(`Готово · фраза ${(result.durationMs / 1000).toFixed(1)} с`)
     } catch (e) {
       setStatus(e instanceof Error ? e.message : String(e))
@@ -302,8 +548,10 @@ export default function App() {
 
   async function stopRec() {
     if (!recorderState.isRecording) return
+    const recordedMs = recorderState.durationMillis
     await recorder.stop()
     const nextUri = recorder.uri
+    forgetSource(nextUri)
     setUri(nextUri)
     if (!nextUri) {
       setStatus("Файл записи не получился")
@@ -312,6 +560,9 @@ export default function App() {
     setStatus("Запись сохранена")
     if (settingsRef.current.autoTranscribeOnStop) {
       await transcribeUri(nextUri)
+    } else {
+      // Аудио без расшифровки тоже попадает в историю; «Распознать» потом допишет текст.
+      void addToHistory("", "mic", recordedMs, nextUri)
     }
   }
 
@@ -322,6 +573,7 @@ export default function App() {
       copyToCacheDirectory: true,
     })
     if (result.canceled || !result.assets?.[0]) return
+    forgetSource(result.assets[0].uri)
     setUri(result.assets[0].uri)
     setText("")
     setRawText("")
@@ -426,7 +678,7 @@ export default function App() {
 
       await Share.share({
         message: exportableText,
-        title: "Расшифровка Naslukh",
+        title: "Расшифровка Наслух",
       })
       setStatus("Текст отправлен в шаринг")
     } catch (e) {
@@ -445,15 +697,18 @@ export default function App() {
     return (
       <View style={styles.root}>
         <StatusBar style="dark" />
-        <View style={styles.topBar}>
-          <Text style={styles.screenTitle}>Настройки</Text>
-          <Pressable style={styles.ghostBtn} onPress={() => setScreen("main")}>
-            <Text style={styles.ghostBtnText}>Готово</Text>
-          </Pressable>
-        </View>
-        <ScrollView contentContainerStyle={styles.settingsPad}>
+        <Header
+          left={<IconButton icon="back" label="Назад" onPress={() => setScreen(settingsReturnRef.current)} />}
+          center={<HeaderTitle>Настройки</HeaderTitle>}
+        />
+        <ScrollView
+          ref={settingsScrollRef}
+          contentContainerStyle={[styles.settingsPad, { paddingBottom: 48 + keyboardHeight }]}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
+        >
           <SettingCard
-            title="Post-ASR corrector"
+            title="Исправлять названия брендов"
             hint="После распознавания подтягивает бренды из каталога к похожим словам. Не нейросеть."
             value={settings.correctorEnabled}
             onChange={(v) => void patchSettings({ ...settings, correctorEnabled: v })}
@@ -464,12 +719,14 @@ export default function App() {
             value={settings.autoTranscribeOnStop}
             onChange={(v) => void patchSettings({ ...settings, autoTranscribeOnStop: v })}
           />
-          <SettingCard
-            title="Игнор кэша"
-            hint="Не брать готовый текст из SQLite — каждый раз новый прогон. Удобно сравнивать настройки."
-            value={settings.ignoreCache}
-            onChange={(v) => void patchSettings({ ...settings, ignoreCache: v })}
-          />
+          {__DEV__ ? (
+            <SettingCard
+              title="Игнор кэша"
+              hint="Не брать готовый текст из SQLite — каждый раз новый прогон. Удобно сравнивать настройки."
+              value={settings.ignoreCache}
+              onChange={(v) => void patchSettings({ ...settings, ignoreCache: v })}
+            />
+          ) : null}
           <SettingCard
             title="Таймкоды сегментов"
             hint="Показать куски с секундами вместо одного сплошного текста."
@@ -477,136 +734,145 @@ export default function App() {
             onChange={(v) => void patchSettings({ ...settings, showSegments: v })}
           />
 
-          <Text style={styles.groupLabel}>Фильтры Silero VAD</Text>
-          <Hint>
-            VAD решает, где речь, а где тишина. Ниже порог — ловит шёпот и шум. Выше — только
-            громкую речь.
-          </Hint>
-          <NumCard
-            title="Порог для файла"
-            hint="0.05…0.90. Меньше = чувствительнее при распознавании файла."
-            value={settings.vadThreshold.toFixed(2)}
-            onMinus={() =>
-              void patchSettings({
-                ...settings,
-                vadThreshold: Math.max(0.05, +(settings.vadThreshold - 0.05).toFixed(2)),
-              })
-            }
-            onPlus={() =>
-              void patchSettings({
-                ...settings,
-                vadThreshold: Math.min(0.9, +(settings.vadThreshold + 0.05).toFixed(2)),
-              })
-            }
-          />
-          <NumCard
-            title="Порог для Фразы"
-            hint="Низкий порог может принимать фоновый шум за продолжение речи."
-            value={settings.listenVadThreshold.toFixed(2)}
-            onMinus={() =>
-              void patchSettings({
-                ...settings,
-                listenVadThreshold: Math.max(0.05, +(settings.listenVadThreshold - 0.05).toFixed(2)),
-              })
-            }
-            onPlus={() =>
-              void patchSettings({
-                ...settings,
-                listenVadThreshold: Math.min(0.9, +(settings.listenVadThreshold + 0.05).toFixed(2)),
-              })
-            }
-          />
-          <NumCard
-            title="Мин. длительность речи"
-            hint="Короче этого — не считаем речью (отрезает щелчки)."
-            value={`${settings.vadMinSpeechSec.toFixed(2)} с`}
-            onMinus={() =>
-              void patchSettings({
-                ...settings,
-                vadMinSpeechSec: Math.max(0.05, +(settings.vadMinSpeechSec - 0.05).toFixed(2)),
-              })
-            }
-            onPlus={() =>
-              void patchSettings({
-                ...settings,
-                vadMinSpeechSec: Math.min(1, +(settings.vadMinSpeechSec + 0.05).toFixed(2)),
-              })
-            }
-          />
-          <NumCard
-            title="Тишина до конца фразы"
-            hint="Для кнопки «Фраза»: короткие паузы остаются внутри одной реплики."
-            value={`${settings.listenEndSilenceSec.toFixed(2)} с`}
-            onMinus={() =>
-              void patchSettings({
-                ...settings,
-                listenEndSilenceSec: Math.max(0.3, +(settings.listenEndSilenceSec - 0.1).toFixed(2)),
-              })
-            }
-            onPlus={() =>
-              void patchSettings({
-                ...settings,
-                listenEndSilenceSec: Math.min(3, +(settings.listenEndSilenceSec + 0.1).toFixed(2)),
-              })
-            }
-          />
-          <NumCard
-            title="Мин. тишина для файла"
-            hint="При распознавании файла пауза дольше этого разделяет сегменты."
-            value={`${settings.vadMinSilenceSec.toFixed(2)} с`}
-            onMinus={() =>
-              void patchSettings({
-                ...settings,
-                vadMinSilenceSec: Math.max(0.05, +(settings.vadMinSilenceSec - 0.05).toFixed(2)),
-              })
-            }
-            onPlus={() =>
-              void patchSettings({
-                ...settings,
-                vadMinSilenceSec: Math.min(1.5, +(settings.vadMinSilenceSec + 0.05).toFixed(2)),
-              })
-            }
-          />
-          <NumCard
-            title="Потоки CPU"
-            hint="1–4. Больше — быстрее на мощных телефонах, сильнее греет."
-            value={String(settings.numThreads)}
-            onMinus={() =>
-              void patchSettings({
-                ...settings,
-                numThreads: Math.max(1, settings.numThreads - 1),
-              })
-            }
-            onPlus={() =>
-              void patchSettings({
-                ...settings,
-                numThreads: Math.min(4, settings.numThreads + 1),
-              })
-            }
-          />
-          <NumCard
-            title="Порог совпадения бренда"
-            hint="Насколько похожим должно быть слово на бренд (0.50…0.95). Выше — строже."
-            value={settings.brandMinScore.toFixed(2)}
-            onMinus={() =>
-              void patchSettings({
-                ...settings,
-                brandMinScore: Math.max(0.5, +(settings.brandMinScore - 0.02).toFixed(2)),
-              })
-            }
-            onPlus={() =>
-              void patchSettings({
-                ...settings,
-                brandMinScore: Math.min(0.95, +(settings.brandMinScore + 0.02).toFixed(2)),
-              })
-            }
-          />
+          {__DEV__ ? (
+            <>
+              <Text style={styles.groupLabel}>Фильтры Silero VAD</Text>
+              <Hint>
+                VAD решает, где речь, а где тишина. Ниже порог — ловит шёпот и шум. Выше — только
+                громкую речь.
+              </Hint>
+              <NumCard
+                title="Порог для файла"
+                hint="0.05…0.90. Меньше = чувствительнее при распознавании файла."
+                value={settings.vadThreshold.toFixed(2)}
+                onMinus={() =>
+                  void patchSettings({
+                    ...settings,
+                    vadThreshold: Math.max(0.05, +(settings.vadThreshold - 0.05).toFixed(2)),
+                  })
+                }
+                onPlus={() =>
+                  void patchSettings({
+                    ...settings,
+                    vadThreshold: Math.min(0.9, +(settings.vadThreshold + 0.05).toFixed(2)),
+                  })
+                }
+              />
+              <NumCard
+                title="Порог для Фразы"
+                hint="Низкий порог может принимать фоновый шум за продолжение речи."
+                value={settings.listenVadThreshold.toFixed(2)}
+                onMinus={() =>
+                  void patchSettings({
+                    ...settings,
+                    listenVadThreshold: Math.max(0.05, +(settings.listenVadThreshold - 0.05).toFixed(2)),
+                  })
+                }
+                onPlus={() =>
+                  void patchSettings({
+                    ...settings,
+                    listenVadThreshold: Math.min(0.9, +(settings.listenVadThreshold + 0.05).toFixed(2)),
+                  })
+                }
+              />
+              <NumCard
+                title="Мин. длительность речи"
+                hint="Короче этого — не считаем речью (отрезает щелчки)."
+                value={`${settings.vadMinSpeechSec.toFixed(2)} с`}
+                onMinus={() =>
+                  void patchSettings({
+                    ...settings,
+                    vadMinSpeechSec: Math.max(0.05, +(settings.vadMinSpeechSec - 0.05).toFixed(2)),
+                  })
+                }
+                onPlus={() =>
+                  void patchSettings({
+                    ...settings,
+                    vadMinSpeechSec: Math.min(1, +(settings.vadMinSpeechSec + 0.05).toFixed(2)),
+                  })
+                }
+              />
+              <NumCard
+                title="Тишина до конца фразы"
+                hint="Для кнопки «Фраза»: короткие паузы остаются внутри одной реплики."
+                value={`${settings.listenEndSilenceSec.toFixed(2)} с`}
+                onMinus={() =>
+                  void patchSettings({
+                    ...settings,
+                    listenEndSilenceSec: Math.max(0.3, +(settings.listenEndSilenceSec - 0.1).toFixed(2)),
+                  })
+                }
+                onPlus={() =>
+                  void patchSettings({
+                    ...settings,
+                    listenEndSilenceSec: Math.min(3, +(settings.listenEndSilenceSec + 0.1).toFixed(2)),
+                  })
+                }
+              />
+              <NumCard
+                title="Мин. тишина для файла"
+                hint="При распознавании файла пауза дольше этого разделяет сегменты."
+                value={`${settings.vadMinSilenceSec.toFixed(2)} с`}
+                onMinus={() =>
+                  void patchSettings({
+                    ...settings,
+                    vadMinSilenceSec: Math.max(0.05, +(settings.vadMinSilenceSec - 0.05).toFixed(2)),
+                  })
+                }
+                onPlus={() =>
+                  void patchSettings({
+                    ...settings,
+                    vadMinSilenceSec: Math.min(1.5, +(settings.vadMinSilenceSec + 0.05).toFixed(2)),
+                  })
+                }
+              />
+              <NumCard
+                title="Потоки CPU"
+                hint="1–4. Больше — быстрее на мощных телефонах, сильнее греет."
+                value={String(settings.numThreads)}
+                onMinus={() =>
+                  void patchSettings({
+                    ...settings,
+                    numThreads: Math.max(1, settings.numThreads - 1),
+                  })
+                }
+                onPlus={() =>
+                  void patchSettings({
+                    ...settings,
+                    numThreads: Math.min(4, settings.numThreads + 1),
+                  })
+                }
+              />
+              <NumCard
+                title="Порог совпадения бренда"
+                hint="Насколько похожим должно быть слово на бренд (0.50…0.95). Выше — строже."
+                value={settings.brandMinScore.toFixed(2)}
+                onMinus={() =>
+                  void patchSettings({
+                    ...settings,
+                    brandMinScore: Math.max(0.5, +(settings.brandMinScore - 0.02).toFixed(2)),
+                  })
+                }
+                onPlus={() =>
+                  void patchSettings({
+                    ...settings,
+                    brandMinScore: Math.min(0.95, +(settings.brandMinScore + 0.02).toFixed(2)),
+                  })
+                }
+              />
+            </>
+          ) : null}
 
           <Text style={styles.groupLabel}>Каталог брендов</Text>
           <Hint>
-            Добавь названия. Corrector заменит близкие формы в тексте. Нажми на чип, чтобы убрать.
+            Добавь названия. Приложение заменит близкие формы в тексте. Нажми на чип, чтобы убрать.
           </Hint>
-          <View style={styles.hotRow}>
+          <View
+            style={styles.hotRow}
+            onLayout={(e) => {
+              hotRowYRef.current = e.nativeEvent.layout.y
+            }}
+          >
             <TextInput
               style={styles.input}
               value={hotwordDraft}
@@ -614,6 +880,10 @@ export default function App() {
               placeholder="Например: Магнит"
               placeholderTextColor="#8A9AA8"
               onSubmitEditing={addHotword}
+              onFocus={() => setHotwordFocused(true)}
+              onBlur={() => setHotwordFocused(false)}
+              returnKeyType="done"
+              submitBehavior="submit"
             />
             <Pressable style={styles.primaryBtn} onPress={addHotword}>
               <Text style={styles.primaryBtnText}>Добавить</Text>
@@ -630,68 +900,168 @@ export default function App() {
               ))
             )}
           </View>
+
+          <TelegramCard
+            onCopy={() => {
+              void Clipboard.setStringAsync(`@${FEEDBACK_TELEGRAM}`)
+            }}
+          />
+          <Pressable
+            style={styles.linkBtn}
+            accessibilityRole="link"
+            onPress={() => void Linking.openURL(PRIVACY_POLICY_URL).catch(() => undefined)}
+          >
+            <Text style={styles.linkBtnText}>Политика конфиденциальности</Text>
+          </Pressable>
         </ScrollView>
       </View>
     )
   }
 
+  if (screen === "history") {
+    const q = historyQuery.trim().toLowerCase()
+    const shown = q ? history.filter((e) => e.text.toLowerCase().includes(q)) : history
+    return (
+      <View style={styles.root}>
+        <StatusBar style="dark" />
+        <Header
+          left={<IconButton icon="back" label="Назад" onPress={() => setScreen("main")} />}
+          center={<HeaderTitle>История</HeaderTitle>}
+          right={<IconButton icon="settings" label="Настройки" onPress={() => openSettings("history")} />}
+        />
+        <TextInput
+          style={[styles.input, { flex: 0, marginBottom: 10 }]}
+          value={historyQuery}
+          onChangeText={setHistoryQuery}
+          placeholder="Поиск по тексту"
+          placeholderTextColor="#8A9AA8"
+        />
+        <ScrollView contentContainerStyle={styles.settingsPad} keyboardShouldPersistTaps="handled">
+          {shown.length === 0 ? (
+            <Text style={styles.muted}>
+              {history.length === 0 ? "Пока пусто: расшифровки появятся здесь." : "Ничего не найдено."}
+            </Text>
+          ) : (
+            shown.map((e) => {
+              const isPlaying = playingHistoryId === e.id && historyPlayerStatus.playing
+              return (
+                <View key={e.id} style={styles.historyCard}>
+                  <View style={styles.historyMain}>
+                    <PlayButton
+                      playing={isPlaying}
+                      disabled={!e.audioUri}
+                      onPress={() => void toggleHistoryAudio(e)}
+                    />
+                    <Pressable
+                      style={{ flex: 1 }}
+                      disabled={!e.text}
+                      onPress={() => {
+                        setText(e.text)
+                        setRawText(e.text)
+                        setScreen("main")
+                      }}
+                    >
+                      <Text style={styles.historyMeta}>
+                        {formatWhen(e.createdAt)} · {e.source === "mic" ? "голос" : "файл"}
+                        {e.durationMs ? ` · ${(e.durationMs / 1000).toFixed(1)} с` : ""}
+                      </Text>
+                      <Text style={e.text ? styles.historyText : styles.historyEmpty} numberOfLines={2}>
+                        {e.text ? snippet(e.text, 60) : "Без расшифровки"}
+                      </Text>
+                    </Pressable>
+                  </View>
+                  <View style={styles.transcriptActions}>
+                    {e.text ? (
+                      <>
+                        <Pressable
+                          style={styles.miniBtn}
+                          onPress={() => void Clipboard.setStringAsync(e.text)}
+                        >
+                          <Text style={styles.miniBtnText}>Копировать</Text>
+                        </Pressable>
+                        <Pressable style={styles.miniBtn} onPress={() => void shareText(e.text)}>
+                          <Text style={styles.miniBtnText}>Поделиться</Text>
+                        </Pressable>
+                      </>
+                    ) : null}
+                    <Pressable style={styles.miniBtn} onPress={() => removeFromHistory(e.id)}>
+                      <Text style={[styles.miniBtnText, { color: "#B23B2F" }]}>Удалить</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              )
+            })
+          )}
+          {history.length > 0 ? (
+            <Pressable style={styles.linkBtn} onPress={clearHistory}>
+              <Text style={styles.linkBtnText}>Очистить всю историю</Text>
+            </Pressable>
+          ) : null}
+        </ScrollView>
+      </View>
+    )
+  }
+
+  const micMode: "idle" | "listening" | "busy" = listening ? "listening" : busy ? "busy" : "idle"
+  const caption =
+    micMode === "listening"
+      ? { title: "Слушаю…", sub: "Договорил? Нажми ■ или просто помолчи" }
+      : micMode === "busy"
+        ? { title: "Распознаю…", sub: "Секунду" }
+        : recording
+          ? { title: "Идёт запись файла", sub: "Остановить можно кнопкой «Стоп» выше" }
+          : { title: "Нажми и говори", sub: "Когда замолчишь, запись остановится сама" }
+
+  function onMicPress() {
+    if (listening) void stopListenOnce()
+    else void startListenOnce()
+  }
+
+  const timingSummary = listenTiming
+    ? (listenTiming.finalizeMs !== undefined
+        ? `Текст готов через ${listenTiming.finalizeMs} мс после конца речи`
+        : `Распознавание заняло ${listenTiming.recognitionMs} мс`) +
+      (listenTiming.segments ? ` · кусков: ${listenTiming.segments}` : "")
+    : ""
+
   return (
     <View style={styles.root}>
       <StatusBar style="dark" />
-      <View style={styles.hero}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.logo}>Naslukh</Text>
-          <Text style={styles.tagline}>Офлайн распознавание русской речи</Text>
-        </View>
-        <Pressable style={styles.settingsHit} onPress={() => setScreen("settings")}>
-          <Text style={styles.settingsHitText}>Настройки</Text>
-        </Pressable>
-      </View>
+      <Header
+        left={<IconButton icon="history" label="История" onPress={() => setScreen("history")} />}
+        center={
+          remote.pro.buttonVisible ? (
+            <ProButton text={remote.pro.buttonText} onPress={() => setProOpen(true)} />
+          ) : (
+            <HeaderTitle>Наслух</HeaderTitle>
+          )
+        }
+        right={<IconButton icon="settings" label="Настройки" onPress={() => openSettings("main")} />}
+      />
 
-      <View style={styles.actions}>
-        {!recording ? (
-          <Action label="Запись" onPress={startRec} disabled={busy} />
-        ) : (
-          <Action label="Стоп" onPress={stopRec} tone="danger" />
-        )}
-        {listening ? (
-          <>
-            <Action label="Завершить" onPress={() => void stopListenOnce()} />
-            <Action label="Отмена" onPress={() => void cancelListenOnce()} tone="danger" />
-          </>
-        ) : (
-          <Action
-            label="Фраза"
-            onPress={() => void startListenOnce()}
-            disabled={busy || recording}
-          />
-        )}
-        <Action label="Файл" onPress={pickFile} disabled={busy || recording} />
-        <Action
-          label={playing ? "Пауза" : "Слушать"}
-          onPress={togglePlay}
-          disabled={busy || recording || !uri}
-        />
-        {rawInputUri ? (
-          <Action
-            label={rawInputStatus.playing ? "Пауза входа" : "Слушать вход"}
-            onPress={toggleRawInput}
-            disabled={busy || recording || !rawInputUri}
-          />
-        ) : null}
-        <Action
-          label="Распознать"
-          onPress={() =>
-            uri ? void transcribeUri(uri) : setStatus("Сначала запись или файл")
-          }
-          disabled={busy || !uri || recording}
-          tone="primary"
-        />
-      </View>
+      <BannerList banners={banners} onDismiss={(b) => dismissBanner(b.id, b.rev)} />
+
+      {client && !client.offlineHintDismissed ? <OfflineHintCard onDismiss={dismissOfflineHint} /> : null}
 
       {recording ? (
-        <MeterBars levelDb={meter} durationMs={recorderState.durationMillis} />
+        <View>
+          <MeterBars levelDb={meter} durationMs={recorderState.durationMillis} />
+          <View style={{ marginTop: 10 }}>
+            <Action label="Стоп и сохранить" onPress={stopRec} tone="danger" />
+          </View>
+        </View>
       ) : null}
+
+      <View style={styles.micSection}>
+        <MicButton mode={micMode} disabled={recording} onPress={onMicPress} />
+        <Text style={styles.micCaption}>{caption.title}</Text>
+        <Text style={styles.micSub}>{caption.sub}</Text>
+        {listening ? (
+          <Pressable style={styles.linkBtn} onPress={() => void cancelListenOnce()}>
+            <Text style={styles.linkBtnText}>Отмена</Text>
+          </Pressable>
+        ) : null}
+      </View>
 
       {progress.visible || busy ? (
         <ProgressPanel
@@ -700,56 +1070,48 @@ export default function App() {
           phase={progress.phase}
         />
       ) : (
-        <View style={styles.statusCard}>
-          <Text style={styles.statusLabel}>Статус</Text>
-          <Text style={styles.statusValue}>{status}</Text>
-          {uri ? (
-            <Text style={styles.muted} numberOfLines={1}>
-              {uri.replace(/^file:\/\//, "")}
-            </Text>
-          ) : (
-            <Text style={styles.muted}>
-              {text ? "Фраза распознана без сохранения файла" : "Аудио ещё нет — запиши или выбери файл"}
-            </Text>
-          )}
-          {settings.hotwords.length > 0 ? (
-            <Text style={styles.muted}>Бренды: {settings.hotwords.join(", ")}</Text>
-          ) : null}
-        </View>
+        <Text style={styles.statusLine}>{status}</Text>
       )}
 
       {listenTiming ? (
-        <View style={styles.statusCard}>
-          <Text style={styles.statusLabel}>
-            Замеры «Фразы» · {listenTiming.endReason === "vad" ? "VAD" : listenTiming.endReason === "stop" ? "вручную" : "лимит"}
-          </Text>
-          {listenTiming.finalizeMs !== undefined ? (
-            <Text style={[styles.timingLine, { fontWeight: "700" }]}>
-              Конец речи → текст: {listenTiming.finalizeMs} мс · кусков {listenTiming.segments} · хвост{" "}
-              {listenTiming.tailDecodeMs} мс · всего {listenTiming.totalDecodeMs} мс
+        <View>
+          <Pressable style={styles.timingChip} onPress={() => setShowTiming((v) => !v)}>
+            <Text style={styles.timingChipText}>
+              ⏱ {timingSummary} {showTiming ? "▲" : "▼"}
             </Text>
+          </Pressable>
+          {showTiming ? (
+            <View style={styles.statusCard}>
+              <Text style={styles.statusLabel}>
+                Замеры · конец фразы: {listenTiming.endReason === "vad" ? "по тишине" : listenTiming.endReason === "stop" ? "вручную" : "по лимиту"}
+              </Text>
+              <ScrollView style={{ maxHeight: 150 }} nestedScrollEnabled>
+                {listenTiming.finalizeMs !== undefined ? (
+                  <Text style={[styles.timingLine, { fontWeight: "700" }]}>
+                    Конец речи → текст: {listenTiming.finalizeMs} мс · хвост {listenTiming.tailDecodeMs} мс · всего {listenTiming.totalDecodeMs} мс
+                  </Text>
+                ) : null}
+                {buttonToMicMs !== null ? (
+                  <Text style={styles.timingLine}>Кнопка → «Слушаю»: {buttonToMicMs} мс</Text>
+                ) : null}
+                <Text style={styles.timingLine}>Подготовка микрофона: {listenTiming.microphonePreparationMs} мс</Text>
+                <Text style={styles.timingLine}>Первый звук после старта: {listenTiming.firstAudioReadMs} мс</Text>
+                <Text style={styles.timingLine}>Микрофон → начало речи: {listenTiming.speechStartDetectionMs} мс</Text>
+                <Text style={styles.timingLine}>Начало речи → конец: {listenTiming.utteranceEndDetectionMs === null ? "—" : `${listenTiming.utteranceEndDetectionMs} мс`}</Text>
+                <Text style={styles.timingLine}>Тишина перед завершением: {listenTiming.trailingSilenceMs === null ? "—" : `${listenTiming.trailingSilenceMs} мс`}</Text>
+                <Text style={styles.timingLine}>Модель ({listenTiming.recognizerReused ? "из памяти" : "создание"}): {listenTiming.recognizerCreationMs} мс</Text>
+                <Text style={styles.timingLine}>Распознавание: {listenTiming.recognitionMs} мс</Text>
+                <Text style={styles.timingLine}>Остановка записи → текст: {listenTiming.endToTextMs} мс</Text>
+                <Text style={styles.muted}>Отсчёты «речь → конец» включают длительность самой фразы.</Text>
+              </ScrollView>
+            </View>
           ) : null}
-          <ScrollView style={{ maxHeight: 96 }} nestedScrollEnabled>
-          {buttonToMicMs !== null ? (
-            <Text style={styles.timingLine}>Кнопка → «Слушаем»: {buttonToMicMs} мс</Text>
-          ) : null}
-          <Text style={styles.timingLine}>Подготовка микрофона (native): {listenTiming.microphonePreparationMs} мс</Text>
-          <Text style={styles.timingLine}>Первый PCM после старта: {listenTiming.firstAudioReadMs} мс</Text>
-          <Text style={styles.timingLine}>Микрофон → начало речи (VAD): {listenTiming.speechStartDetectionMs} мс</Text>
-          <Text style={styles.timingLine}>Начало речи → конец (VAD): {listenTiming.utteranceEndDetectionMs === null ? "—" : `${listenTiming.utteranceEndDetectionMs} мс`}</Text>
-          <Text style={styles.timingLine}>Тишина перед завершением: {listenTiming.trailingSilenceMs === null ? "—" : `${listenTiming.trailingSilenceMs} мс`}</Text>
-          <Text style={styles.timingLine}>GigaAM ({listenTiming.recognizerReused ? "из памяти" : "создание"}): {listenTiming.recognizerCreationMs} мс</Text>
-          <Text style={styles.timingLine}>Распознавание: {listenTiming.recognitionMs} мс</Text>
-          <Text style={styles.timingLine}>Остановка записи → текст GigaAM: {listenTiming.endToTextMs} мс</Text>
-          </ScrollView>
-          <Text style={styles.muted}>Отсчёты VAD включают ожидание речи и длительность фразы.</Text>
-          {rawInputUri ? <Text style={styles.muted}>«Слушать вход» — звук от старта микрофона до первого срабатывания VAD.</Text> : null}
         </View>
       ) : null}
 
       <View style={styles.transcript}>
         <View style={styles.transcriptHead}>
-          <Text style={styles.transcriptLabel}>Текст</Text>
+          <Text style={styles.transcriptLabel}>Что я услышал</Text>
           <View style={styles.transcriptActions}>
             <Pressable
               style={[styles.miniBtn, !canExport && styles.actionDisabled]}
@@ -763,17 +1125,126 @@ export default function App() {
               disabled={!canExport}
               onPress={() => void exportTranscript()}
             >
-              <Text style={[styles.miniBtnText, styles.miniBtnTextOn]}>Экспорт</Text>
+              <Text style={[styles.miniBtnText, styles.miniBtnTextOn]}>Поделиться</Text>
             </Pressable>
           </View>
         </View>
-        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 28 }}>
-          <Text style={styles.transcriptBody}>{text || "Здесь появится расшифровка"}</Text>
+        <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: 20 }}>
+          <Text style={text ? styles.transcriptBody : styles.transcriptPlaceholder}>
+            {text || "Здесь появится текст того, что ты скажешь"}
+          </Text>
           {settings.correctorEnabled && rawText && text !== rawText ? (
             <Text style={[styles.muted, { marginTop: 18 }]}>До corrector: {rawText}</Text>
           ) : null}
         </ScrollView>
       </View>
+
+      <View style={styles.moreBar}>
+        <Pressable style={styles.moreToggle} onPress={() => setShowMore((v) => !v)}>
+          <Text style={styles.moreToggleText}>
+            {showMore ? "Скрыть ▼" : "Ещё: файл, запись, прослушать ▲"}
+          </Text>
+        </Pressable>
+        {showMore ? (
+          <View style={styles.moreBody}>
+            <Text style={styles.moreHint}>
+              Для звука, который уже есть: можно записать отдельный файл или выбрать готовый и распознать его.
+            </Text>
+            <View style={styles.row}>
+              {!recording ? (
+                <Action label="Записать аудио" onPress={startRec} disabled={busy} />
+              ) : null}
+              <Action label="Выбрать файл" onPress={pickFile} disabled={busy || recording} />
+            </View>
+            {uri ? (
+              <View style={styles.row}>
+                <Action
+                  label={playing ? "Пауза" : "Послушать запись"}
+                  onPress={togglePlay}
+                  disabled={busy || recording}
+                />
+                <Action
+                  label="Распознать запись"
+                  onPress={() => void transcribeUri(uri)}
+                  disabled={busy || recording}
+                  tone="primary"
+                />
+                {rawInputUri ? (
+                  <Action
+                    label={rawInputStatus.playing ? "Пауза входа" : "Звук до VAD"}
+                    onPress={toggleRawInput}
+                    disabled={busy || recording}
+                  />
+                ) : null}
+              </View>
+            ) : (
+              <Text style={styles.muted}>Пока нет аудио: после фразы запись появится здесь.</Text>
+            )}
+          </View>
+        ) : null}
+      </View>
+
+      <ProModal
+        visible={proOpen}
+        offer={remote.pro.offer}
+        onClose={() => setProOpen(false)}
+        onCta={onProCta}
+      />
+    </View>
+  )
+}
+
+function MicButton({
+  mode,
+  disabled,
+  onPress,
+}: {
+  mode: "idle" | "listening" | "busy"
+  disabled?: boolean
+  onPress: () => void
+}) {
+  const pulse = useRef(new Animated.Value(0)).current
+  useEffect(() => {
+    if (mode !== "listening") {
+      pulse.setValue(0)
+      return
+    }
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, { toValue: 1, duration: 900, useNativeDriver: true }),
+        Animated.timing(pulse, { toValue: 0, duration: 900, useNativeDriver: true }),
+      ]),
+    )
+    loop.start()
+    return () => loop.stop()
+  }, [mode, pulse])
+
+  const ringScale = pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.4] })
+  const ringOpacity = pulse.interpolate({ inputRange: [0, 1], outputRange: [0.4, 0] })
+  const off = disabled || mode === "busy"
+
+  return (
+    <View style={styles.micWrap}>
+      <Animated.View
+        pointerEvents="none"
+        style={[
+          styles.micRing,
+          mode === "listening"
+            ? { opacity: ringOpacity, transform: [{ scale: ringScale }] }
+            : { opacity: 0 },
+        ]}
+      />
+      <Pressable
+        onPress={onPress}
+        disabled={off}
+        style={[
+          styles.micBtn,
+          mode === "listening" && styles.micBtnLive,
+          off && mode !== "listening" && styles.micBtnOff,
+        ]}
+      >
+        <Text style={styles.micIcon}>{mode === "listening" ? "■" : mode === "busy" ? "…" : "🎤"}</Text>
+      </Pressable>
     </View>
   )
 }
@@ -943,34 +1414,7 @@ const styles = StyleSheet.create({
     backgroundColor: "#EEF3F6",
     paddingTop: 52,
     paddingHorizontal: 18,
-  },
-  hero: {
-    flexDirection: "row",
-    alignItems: "flex-start",
-    marginBottom: 18,
-    gap: 12,
-  },
-  logo: {
-    fontSize: 36,
-    fontWeight: "800",
-    color: "#12323A",
-    letterSpacing: -0.8,
-  },
-  tagline: {
-    marginTop: 4,
-    fontSize: 14,
-    color: "#5B6E78",
-  },
-  settingsHit: {
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 12,
-    backgroundColor: "#E1EBEF",
-  },
-  settingsHitText: {
-    fontSize: 13,
-    fontWeight: "700",
-    color: "#0F6B5C",
+    paddingBottom: 12,
   },
   actions: {
     flexDirection: "row",
@@ -1117,24 +1561,6 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: "#B23B2F",
   },
-  topBar: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    marginBottom: 12,
-  },
-  screenTitle: {
-    fontSize: 28,
-    fontWeight: "800",
-    color: "#12323A",
-  },
-  ghostBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    backgroundColor: "#0F6B5C",
-  },
-  ghostBtnText: { color: "#FFF", fontWeight: "700" },
   settingsPad: { paddingBottom: 48, gap: 10 },
   groupLabel: {
     marginTop: 10,
@@ -1206,4 +1632,66 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   chipText: { fontSize: 14, fontWeight: "600", color: "#12323A" },
+  micSection: { alignItems: "center", paddingVertical: 8 },
+  micWrap: { width: 132, height: 132, alignItems: "center", justifyContent: "center" },
+  micRing: {
+    position: "absolute",
+    width: 112,
+    height: 112,
+    borderRadius: 56,
+    backgroundColor: "#B23B2F",
+  },
+  micBtn: {
+    width: 108,
+    height: 108,
+    borderRadius: 54,
+    backgroundColor: "#0F6B5C",
+    alignItems: "center",
+    justifyContent: "center",
+    elevation: 6,
+  },
+  micBtnLive: { backgroundColor: "#B23B2F" },
+  micBtnOff: { backgroundColor: "#9DB5B0" },
+  micIcon: { fontSize: 40, color: "#FFF" },
+  micCaption: { marginTop: 4, fontSize: 20, fontWeight: "800", color: "#12323A" },
+  micSub: { marginTop: 2, fontSize: 13, color: "#5B6E78", textAlign: "center" },
+  linkBtn: { marginTop: 8, paddingVertical: 6, paddingHorizontal: 14 },
+  linkBtnText: { fontSize: 14, fontWeight: "700", color: "#B23B2F" },
+  statusLine: { marginTop: 10, fontSize: 13, color: "#5B6E78", textAlign: "center" },
+  timingChip: {
+    marginTop: 8,
+    alignSelf: "center",
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 999,
+    backgroundColor: "#E7F4F0",
+  },
+  timingChipText: { fontSize: 12, fontWeight: "700", color: "#0F6B5C" },
+  transcriptPlaceholder: { fontSize: 16, lineHeight: 24, color: "#9AA9B3" },
+  row: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  moreBar: { paddingVertical: 10 },
+  moreToggle: { alignSelf: "center", paddingVertical: 6, paddingHorizontal: 14 },
+  moreToggleText: { fontSize: 13, fontWeight: "700", color: "#0F6B5C" },
+  moreBody: {
+    marginTop: 6,
+    padding: 12,
+    borderRadius: 16,
+    backgroundColor: "#F7FBFC",
+    borderWidth: 1,
+    borderColor: "#D7E3EA",
+    gap: 10,
+  },
+  historyCard: {
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: "#F7FBFC",
+    borderWidth: 1,
+    borderColor: "#D7E3EA",
+    gap: 8,
+  },
+  historyMain: { flexDirection: "row", alignItems: "center", gap: 12 },
+  historyMeta: { fontSize: 12, color: "#7A8B96", fontWeight: "700" },
+  historyEmpty: { marginTop: 2, fontSize: 15, lineHeight: 22, color: "#9AA9B3", fontStyle: "italic" },
+  historyText: { marginTop: 2, fontSize: 15, lineHeight: 22, color: "#12323A" },
+  moreHint: { fontSize: 12, lineHeight: 17, color: "#7A8B96" },
 })

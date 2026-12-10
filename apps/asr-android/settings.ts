@@ -18,6 +18,7 @@ export interface StandSettings {
   numThreads: number
   brandMinScore: number
   hotwords: string[]
+  modelInstalled: boolean
 }
 
 export const DEFAULT_SETTINGS: StandSettings = {
@@ -33,6 +34,7 @@ export const DEFAULT_SETTINGS: StandSettings = {
   numThreads: 2,
   brandMinScore: 0.72,
   hotwords: [],
+  modelInstalled: false,
 }
 
 function settingsUri(): string {

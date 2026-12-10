@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "refreshIntervalMinutes": 30,
+  "pro": {
+    "buttonVisible": true,
+    "buttonText": "Перейти в PRO",
+    "offer": {
+      "title": "Наслух PRO",
+      "subtitle": "Для тех, кто много записывает",
+      "benefits": [
+        "Экспорт расшифровок в DOCX и субтитры SRT",
+        "Пакетная обработка нескольких файлов",
+        "Разметка по говорящим"
+      ],
+      "ctaText": "Хочу PRO",
+      "afterCtaText": "Спасибо! PRO ещё готовится — сообщим, когда он появится."
+    }
+  },
+  "banners": {
+    "defaultReturnAfterHours": 72,
+    "items": [
+      {
+        "id": "new-service-2026-12",
+        "rev": 1,
+        "title": "У нас новый сервис",
+        "text": "Попробуйте наше новое приложение для заметок.",
+        "imageUrl": "https://api.naslukh.ru/static/new-service-96.png",
+        "link": { "url": "https://t.me/example_bot", "label": "Открыть" },
+        "dismissible": true,
+        "returnAfterHours": 168,
+        "endsAt": "2027-01-31T23:59:59+07:00"
+      },
+      {
+        "id": "maintenance",
+        "rev": 1,
+        "text": "Важное сообщение без крестика — уберётся только с сервера.",
+        "dismissible": false
+      }
+    ]
+  },
+  "notifications": [
+    {
+      "id": "promo-2026-12-10",
+      "title": "Наслух",
+      "body": "Новая версия: история с аудио.",
+      "url": "https://t.me/Jjango_05",
+      "showAt": "2026-12-10T12:00:00+07:00"
+    }
+  ]
+}

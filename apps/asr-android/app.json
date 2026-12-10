@@ -1,25 +1,47 @@
 {
   "expo": {
-    "name": "Naslukh ASR",
+    "name": "Наслух",
     "slug": "naslukh-asr-android",
-    "version": "0.1.0",
+    "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "light",
     "android": {
-      "package": "ru.naslukh.asrdemo",
+      "package": "ru.naslukh.app",
+      "blockedPermissions": ["android.permission.SYSTEM_ALERT_WINDOW"],
       "permissions": [
         "RECORD_AUDIO",
         "READ_EXTERNAL_STORAGE"
-      ]
+      ],
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-foreground.png",
+        "backgroundImage": "./assets/adaptive-background.png",
+        "monochromeImage": "./assets/adaptive-foreground.png"
+      }
     },
     "plugins": [
       [
         "expo-audio",
         {
-          "microphonePermission": "Нужен микрофон для тестовой записи"
+          "microphonePermission": "Микрофон нужен, чтобы превращать вашу речь в текст прямо на телефоне"
         }
       ],
-      "expo-sharing"
-    ]
+      "expo-sharing",
+      [
+        "expo-share-intent",
+        {
+          "androidIntentFilters": [
+            "audio/*"
+          ],
+          "disableIOS": true
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#0F6B5C"
+        }
+      ]
+    ],
+    "icon": "./assets/icon.png"
   }
 }
